@@ -81,5 +81,6 @@ export function useHomeAssistantPanel() {
       type: 'warmwasser_zirkulation/configure', entry_id: entryId, settings, revision,
     }),
     importHistory: (entryId: string) => command({ type: 'warmwasser_zirkulation/import_history', entry_id: entryId }),
+    resetLearning: (entryId: string) => command({ type: 'warmwasser_zirkulation/reset_learning', entry_id: entryId, confirm: true }),
   }
 }

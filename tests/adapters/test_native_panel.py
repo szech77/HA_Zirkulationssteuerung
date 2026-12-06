@@ -18,6 +18,7 @@ from custom_components.warmwasser_zirkulation.app.api.websocket import (
     websocket_status,
     websocket_configure,
     websocket_import_history,
+    websocket_reset_learning,
 )
 from custom_components.warmwasser_zirkulation.app.adapters.observations import OBSERVERS
 from custom_components.warmwasser_zirkulation.sensor import WarmwaterReasonSensor
@@ -25,6 +26,17 @@ from custom_components.warmwasser_zirkulation.switch import WarmwaterAutomationS
 
 
 class TestNativePanel(IsolatedAsyncioTestCase):
+    def seed_learning(self, observer):
+        from homeassistant.util import dt as dt_util
+        at = dt_util.utcnow()
+        observer.history.days = {at.date().isoformat(): {
+            'coverage':[900] * 48, 'events':[True] * 48, 'minutes':[5] * 48}}
+        observer.coordinator.model.samples = [.3] * 12
+        observer.coordinator.model.threshold = .2
+        observer.last_event = at
+        observer.import_info = {'state':'complete','days':28,'events':12,
+            'assumed_pump_off':False,'until':at.isoformat(),'last_event':at.isoformat()}
+
     async def asyncSetUp(self):
         self.directory = TemporaryDirectory(prefix='circulation-panel-')
         self.hass = HomeAssistant(self.directory.name)
@@ -90,6 +102,153 @@ class TestNativePanel(IsolatedAsyncioTestCase):
             with self.assertRaises(Unauthorized):
                 websocket_status(self.hass, connection, {'id': 1, 'type': DOMAIN + '/status'})
             connection.send_result.assert_not_called()
+
+    async def test_configuration_changes_preserve_learning_and_profiles(self):
+        from copy import deepcopy
+        await async_setup_entry(self.hass, self.entry)
+        observer = self.hass.data[OBSERVERS][self.entry.entry_id]
+        self.seed_learning(observer)
+        original = deepcopy(observer._data())
+        for change in ({'pump_entity':'switch.test_replacement'}, {'flow_sensor':'sensor.test_replacement'}, {}):
+            await async_unload_entry(self.hass, self.entry)
+            self.entry.options.update(change)
+            if not change:
+                self.hass.config.time_zone = 'Europe/Berlin'
+            await async_setup_entry(self.hass, self.entry)
+            restored = self.hass.data[OBSERVERS][self.entry.entry_id]
+            data = restored._data()
+            for key in ('days','learning_samples','threshold','last_event'):
+                assert data[key] == original[key]
+            for key in ('days','events','until','last_event'):
+                assert data['history_import'][key] == original['history_import'][key]
+        assert self.service_calls == []
+
+    async def test_reset_requires_admin_confirmation_and_a_loaded_entry(self):
+        message = {'id':4, 'type':DOMAIN+'/reset_learning', 'entry_id':self.entry.entry_id, 'confirm':True}
+        for user in (None, SimpleNamespace(is_admin=False)):
+            connection = SimpleNamespace(user=user, send_result=Mock(), send_error=Mock())
+            with self.assertRaises(Unauthorized):
+                websocket_reset_learning(self.hass, connection, message)
+        done = asyncio.Event()
+        connection = SimpleNamespace(user=SimpleNamespace(is_admin=True),
+            send_result=Mock(side_effect=lambda *args:done.set()), send_error=Mock(side_effect=lambda *args:done.set()))
+        websocket_reset_learning(self.hass, connection, message)
+        await asyncio.wait_for(done.wait(), 5)
+        assert connection.send_error.call_args.args[1] == 'entry_unavailable'
+        await async_setup_entry(self.hass, self.entry)
+        observer = self.hass.data[OBSERVERS][self.entry.entry_id]
+        self.seed_learning(observer)
+        for confirmation in (False, None, 1):
+            done.clear()
+            websocket_reset_learning(self.hass, connection, {**message, 'confirm':confirmation})
+            await asyncio.wait_for(done.wait(), 5)
+            assert connection.send_error.call_args.args[1] == 'confirmation_required'
+            assert observer.coordinator.model.samples == [.3] * 12
+        assert self.service_calls == []
+
+    async def test_explicit_reset_is_durable_and_preserves_control_settings(self):
+        from copy import deepcopy
+        await async_setup_entry(self.hass, self.entry)
+        observer = self.hass.data[OBSERVERS][self.entry.entry_id]
+        self.seed_learning(observer)
+        control = observer.coordinator
+        control.runtime.daily_starts = 2
+        settings = control.settings(); settings['mode'] = 'active'
+        await control.async_configure(settings, control.runtime.settings_revision)
+        before = deepcopy(control.runtime)
+        observer.next_prediction = object()
+        observer.prediction_key = ('cached',)
+        observer.store.async_delay_save(observer._data, 30)
+        done = asyncio.Event()
+        connection = SimpleNamespace(user=SimpleNamespace(is_admin=True),
+            send_result=Mock(side_effect=lambda *args:done.set()), send_error=Mock(side_effect=lambda *args:done.set()))
+        websocket_reset_learning(self.hass, connection,
+            {'id':5,'type':DOMAIN+'/reset_learning','entry_id':self.entry.entry_id,'confirm':True})
+        await asyncio.wait_for(done.wait(), 5)
+        connection.send_error.assert_not_called()
+        connection.send_result.assert_called_with(5, {'reset':True})
+        assert control.runtime == before
+        assert observer.history.days == {} and control.model.samples == [] and control.model.threshold == .12
+        assert observer.last_event is None and observer.next_prediction is None and observer.prediction_key is None
+        saved = await observer.store.async_load()
+        assert saved['days'] == {} and saved['history_import_suppressed'] is True
+        await async_unload_entry(self.hass, self.entry)
+        self.hass.config.components.add('recorder')
+        await async_setup_entry(self.hass, self.entry)
+        restored = self.hass.data[OBSERVERS][self.entry.entry_id]
+        assert restored.history.days == {} and restored.coordinator.model.samples == []
+        assert restored.import_task is None and not restored.request_history()
+        with patch.object(restored, '_import_history', new=AsyncMock()):
+            assert restored.request_history(force=True)
+            await restored.import_task
+        assert restored.history_import_suppressed is False
+        assert self.service_calls == []
+
+    async def test_reset_save_failure_preserves_learning_and_hides_private_errors(self):
+        await async_setup_entry(self.hass, self.entry)
+        observer = self.hass.data[OBSERVERS][self.entry.entry_id]
+        self.seed_learning(observer)
+        original = observer._data()
+        await observer.store.async_save(original)
+        done = asyncio.Event()
+        connection = SimpleNamespace(user=SimpleNamespace(is_admin=True),
+            send_result=Mock(side_effect=lambda *args:done.set()), send_error=Mock(side_effect=lambda *args:done.set()))
+        with patch.object(observer.store, 'async_save', side_effect=RuntimeError('synthetic private data')), self.assertLogs(
+                'custom_components.warmwasser_zirkulation.app.api.websocket', level='ERROR') as logs:
+            websocket_reset_learning(self.hass, connection,
+                {'id':6,'type':DOMAIN+'/reset_learning','entry_id':self.entry.entry_id,'confirm':True})
+            await asyncio.wait_for(done.wait(), 5)
+        assert connection.send_error.call_args.args[1] == 'reset_failed'
+        assert observer._data() == original and not observer.resetting
+        assert await observer.store.async_load() == original
+        assert 'synthetic private data' not in str(logs.output)
+        assert self.service_calls == []
+
+    async def test_reset_cancels_import_and_blocks_concurrent_observation_and_commands(self):
+        self.hass.config.components.add('recorder')
+        entered = asyncio.Event()
+        async def read(*args):
+            entered.set()
+            await asyncio.Event().wait()
+        with patch('custom_components.warmwasser_zirkulation.app.db.recorder.read_history_day', side_effect=read):
+            await async_setup_entry(self.hass, self.entry)
+            observer = self.hass.data[OBSERVERS][self.entry.entry_id]
+            await asyncio.wait_for(entered.wait(), 5)
+            task = observer.import_task
+            self.seed_learning(observer)
+            async with observer.coordinator.lock:
+                resetting = asyncio.create_task(observer.async_reset_learning())
+                await asyncio.sleep(0)
+                assert observer.resetting
+                assert not observer.request_history(force=True)
+                with self.assertRaises(ValueError):
+                    await observer.async_reset_learning()
+                with patch.object(observer.store, 'async_delay_save') as delayed:
+                    observer.refresh()
+                    delayed.assert_not_called()
+            await asyncio.wait_for(resetting, 5)
+        assert task.cancelled()
+        assert observer.history.days == {} and observer.coordinator.model.samples == []
+        assert observer.import_info['state'] == 'idle' and observer.import_info['days'] == 0
+        assert (await observer.store.async_load())['history_import_suppressed'] is True
+        observer.closed = True
+        with self.assertRaises(ValueError):
+            await observer.async_reset_learning()
+        assert self.service_calls == []
+
+    async def test_reset_detects_write_errors_swallowed_by_home_assistant_storage(self):
+        from homeassistant.util.file import WriteError
+        await async_setup_entry(self.hass, self.entry)
+        observer = self.hass.data[OBSERVERS][self.entry.entry_id]
+        self.seed_learning(observer)
+        original = observer._data()
+        await observer.store.async_save(original)
+        with patch.object(observer.store, '_async_write_data', side_effect=WriteError('synthetic write failure')):
+            with self.assertRaises(RuntimeError):
+                await observer.async_reset_learning()
+        assert observer._data() == original
+        assert await observer.store.async_load() == original
+        assert self.service_calls == []
 
     async def test_dashboard_write_permissions_validation_conflict_and_persistence(self):
         from custom_components.warmwasser_zirkulation.app.schemas.control import default_schedule

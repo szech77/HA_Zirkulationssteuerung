@@ -49,6 +49,7 @@ export class WarmwasserPanel extends HTMLElement {
     })
     this.app = createApp(App, {
       state: this.#controller.state, saveSettings: this.#controller.configure, importHistory: this.#controller.importHistory,
+      resetLearning: this.#controller.resetLearning,
       onRefresh: () => void this.#controller.refresh(),
     })
     this.app.use(router)
@@ -70,5 +71,6 @@ export class WarmwasserPanel extends HTMLElement {
     return this.#controller.configure(entryId, settings, revision)
   }
   importHistory(entryId: string) { return this.#controller.importHistory(entryId) }
+  resetLearning(entryId: string) { return this.#controller.resetLearning(entryId) }
 }
 if (!customElements.get('warmwasser-panel')) customElements.define('warmwasser-panel', WarmwasserPanel)

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import UiIcon from './UiIcon.vue'
-import type { ControlSettings, EntryStatus, SaveSettings, TimeWindow } from '../types'
-const props = defineProps<{ entry: EntryStatus; saveSettings?: SaveSettings; disabled?: boolean }>()
+import LearningDataSettings from './LearningDataSettings.vue'
+import type { ControlSettings, EntryStatus, SaveSettings, TimeWindow, ResetLearning } from '../types'
+const props = defineProps<{ entry: EntryStatus; saveSettings?: SaveSettings; resetLearning?: ResetLearning; disabled?: boolean }>()
 const clone = (value: ControlSettings): ControlSettings => JSON.parse(JSON.stringify(value))
 const draft = ref(clone(props.entry.settings))
 const runtimeMinutes = ref(String(props.entry.runtime_seconds / 60))
@@ -42,7 +43,7 @@ async function save() {
 </script>
 <template>
   <section class="control-settings settings-layout" aria-label="Zirkulation konfigurieren">
-    <aside class="settings-nav" aria-label="Einstellungsbereiche"><button v-for="item in [{key:'schedule',label:'Freigabezeiten',icon:'calendar'},{key:'operation',label:'Betrieb & Urlaub',icon:'sliders'},{key:'devices',label:'Sensoren & Region',icon:'link'}]" :key="item.key" type="button" :class="{active:section===item.key}" :aria-current="section===item.key?'page':undefined" @click="section=item.key"><UiIcon :name="item.icon" />{{ item.label }}</button><p class="nav-description">Freigaben erlauben gezielte Starts. Die Pumpe läuft innerhalb dieser Zeiten nicht dauerhaft.</p></aside>
+    <aside class="settings-nav" aria-label="Einstellungsbereiche"><button v-for="item in [{key:'schedule',label:'Freigabezeiten',icon:'calendar'},{key:'operation',label:'Betrieb & Urlaub',icon:'sliders'},{key:'devices',label:'Sensoren & Region',icon:'link'},{key:'learning',label:'Lerndaten',icon:'refresh'}]" :key="item.key" type="button" :class="{active:section===item.key}" :aria-current="section===item.key?'page':undefined" @click="section=item.key"><UiIcon :name="item.icon" />{{ item.label }}</button><p class="nav-description">Freigaben erlauben gezielte Starts. Die Pumpe läuft innerhalb dieser Zeiten nicht dauerhaft.</p></aside>
     <form class="settings-content" novalidate @submit.prevent="save" @input="edited" @change="edited">
       <fieldset v-show="section==='schedule'" class="settings-card surface" :disabled="saving || disabled">
         <legend class="visually-hidden">Wochenplan</legend><div class="section-heading"><UiIcon name="calendar" /><h3>Deine Freigabezeiten</h3></div><p class="settings-description">Lege fest, wann automatisch zirkuliert werden darf. Mehrere Zeiträume pro Tag sind möglich – etwa morgens und abends. Es gilt die Home-Assistant-Zeitzone.</p>
@@ -62,6 +63,7 @@ async function save() {
         <section class="surface settings-card"><div class="section-heading"><UiIcon name="link" /><h3>Deine Geräte</h3></div><p class="settings-description">Sensoren und Pumpenschalter werden mit Home Assistants durchsuchbarer Geräteauswahl eingerichtet.</p><dl class="device-list"><div><dt>Vorlauftemperatur</dt><dd>{{ entry.flow?.name || 'Nicht konfiguriert' }}</dd></div><div><dt>Warmwasserpuffer</dt><dd>{{ entry.buffer?.name || 'Nicht konfiguriert' }}</dd></div><div><dt>Zirkulationspumpe</dt><dd>{{ entry.pump.entity_id }}</dd></div></dl><a class="secondary-button native-config-link" href="/config/integrations/integration/warmwasser_zirkulation" title="Das Zahnrad am gewünschten Eintrag öffnet die native Konfiguration">Geräte in Home Assistant auswählen <UiIcon name="arrow" /></a><p class="settings-info">Über das Zahnrad am Eintrag „{{ entry.title }}“ die Konfiguration öffnen.</p></section>
         <section class="surface settings-card"><div class="section-heading"><UiIcon name="calendar" /><h3>Feiertage &amp; Region</h3></div><p class="settings-description">An gesetzlichen Feiertagen gilt derselbe Plan wie an Sonntagen.</p><dl class="device-list"><div><dt>Land / Region</dt><dd>{{ entry.country ? [entry.country,entry.subdivision].filter(Boolean).join(' · ') : 'Nicht konfiguriert' }}</dd></div></dl><p class="settings-info">Land und Bundesland/Region sind in derselben HA-Konfiguration änderbar.</p></section>
       </div>
+      <LearningDataSettings v-show="section==='learning'" :entry="entry" :reset-learning="resetLearning" :disabled="disabled || saving" />
       <p v-if="entry.reason==='pump_unreachable'" class="error">Pumpenfehler: Gerät und Erreichbarkeit prüfen. Erneutes Speichern quittiert den Fehler und gibt die gewählte Betriebsart wieder frei.</p>
       <p v-if="conflict" class="error" role="alert">Die Konfiguration wurde inzwischen geändert. Deine Eingaben wurden erhalten. Vor weiteren Änderungen den gespeicherten Stand neu laden.</p><p v-if="error" class="error" role="alert">{{ error }}</p><p v-if="message" class="success-message" role="status">{{ message }}</p>
       <div class="save-bar"><span class="save-caption" :class="{dirty}"><i class="status-dot"></i>{{ dirty?'Ungespeicherte Änderungen':'Alle Änderungen gespeichert' }}</span><div class="button-group"><button class="secondary-button" type="button" :disabled="saving" @click="reset">Gespeicherten Stand neu laden</button><button class="primary-button" type="submit" :disabled="saving || disabled || conflict || (!dirty && entry.reason!=='pump_unreachable')"><UiIcon name="check" />{{ saving?'Wird gespeichert …':'Änderungen speichern' }}</button></div></div>

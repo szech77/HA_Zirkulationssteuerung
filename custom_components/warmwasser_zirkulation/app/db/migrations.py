@@ -42,6 +42,8 @@ def _time(value):
 def migrate_observation_payload(data,time_zone):
     result,version=_payload(data)
     history=UsageHistory(result.get('days',{}))
+    if type(result.get('history_import_suppressed', False)) is not bool:
+        raise ValueError('Invalid history import policy')
     _time(result.get('last_event'))
     samples=result.get('learning_samples',[])
     threshold=result.get('threshold',.12)

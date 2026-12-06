@@ -8,6 +8,7 @@
     "audit": "npm audit --audit-level=high",
     "build": "vite build",
     "test:browser": "node ../tools/test_panel_scroll.mjs",
+    "test:learning": "node ../tools/test_learning_reset.mjs",
     "brand:render": "node ../tools/render_brand.mjs",
     "test:tools": "node --test ../tools/chrome.test.mjs"
   },

@@ -21,6 +21,18 @@ def test_version_one_observations_upgrade_without_losing_counts_learning_or_sour
     assert migrate_observation_payload(migrated,'Europe/Berlin')==migrated
 
 
+@pytest.mark.parametrize('value', [None, 0, 1, 'true', [], {}])
+def test_invalid_history_reset_import_policy_is_rejected(value):
+    with pytest.raises(ValueError):
+        migrate_observation_payload({'history_import_suppressed':value}, 'UTC')
+
+
+@pytest.mark.parametrize('value', [False, True])
+def test_explicit_history_import_policy_survives_migration(value):
+    data = {'schema_version':3, 'history_import_suppressed':value}
+    assert migrate_observation_payload(data, 'UTC') == data
+
+
 @pytest.mark.parametrize('version',[0,4,True,'3'])
 def test_unknown_payload_versions_are_rejected_instead_of_overwritten(version):
     original={'schema_version':version}
