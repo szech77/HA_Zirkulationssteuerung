@@ -16,6 +16,7 @@ from ..core.const import DOMAIN
 from ..models.detection import PumpState, Sample
 from ..utils.temperature import temperature_value
 from ..services.usage import UsageHistory
+from ..services.pump_runs import merge_runs, recorder_window, runs_from_states, track_state
 from ..core.const import SCHEMA_VERSION
 from ..db.migrations import migrate_observation_payload
 
@@ -54,6 +55,8 @@ class ObservationMonitor:
         self.control_pending = False
         self.control_problem = None
         self.import_task = None
+        self.pump_runs = []
+        self.runs_task = None
         self.import_info = {'state':'idle','days':0,'events':0,'assumed_pump_off':False,'until':None,'last_event':None}
         self.next_prediction = None
         self.prediction_key = None
@@ -107,6 +110,26 @@ class ObservationMonitor:
         self.unsubscribers.append(async_track_time_interval(self.hass, self._tick, timedelta(seconds=30)))
         self.unsubscribers.append(async_track_time_interval(self.hass, self._control_tick, timedelta(seconds=1)))
         self.request_history()
+        if 'recorder' in self.hass.config.components:
+            self.runs_task = self.hass.async_create_background_task(self._load_pump_runs(),
+                'warmwater_pump_runs', eager_start=False)
+
+    async def _load_pump_runs(self):
+        """Rebuild the last seven days of pump runs from the Recorder after a restart."""
+        zone = dt_util.get_time_zone(self.hass.config.time_zone) or timezone.utc
+        start, end = recorder_window(dt_util.utcnow().astimezone(zone))
+        try:
+            from ..db.recorder import read_pump_states
+            states = await read_pump_states(self.hass, self.configuration['pump_entity'],
+                start.astimezone(timezone.utc), end.astimezone(timezone.utc))
+            if not self.closed:
+                self.pump_runs = merge_runs(runs_from_states(states, end), self.pump_runs)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            # Live tracking continues; the overlay only lacks runs before the restart.
+            _LOGGER.warning('Pump run history unavailable',
+                extra={'reason': 'pump_runs_unavailable', 'error_type': type(error).__name__})
 
     async def _calendar(self):
         zone = dt_util.get_time_zone(self.hass.config.time_zone) or timezone.utc
@@ -165,6 +188,8 @@ class ObservationMonitor:
         pump = self.hass.states.get(self.configuration.get('pump_entity', ''))
         value = temperature(state)
         reported = state.last_reported if state else None
+        if pump is not None and getattr(pump, 'last_changed', None) is not None:
+            track_state(self.pump_runs, pump.state, pump.last_changed)
         problem = None
         if value is None or reported is None or not 0 <= (now - reported).total_seconds() <= 600:
             problem = 'fresh_flow_value_missing'
@@ -293,10 +318,16 @@ class ObservationMonitor:
         zone = dt_util.get_time_zone(self.hass.config.time_zone) or timezone.utc
         return self.history.planning_snapshot(dt_util.utcnow().astimezone(zone),self.coordinator.settings(),
             self.coordinator.runtime_seconds,self.holidays,bool(self.configuration.get('country')),
-            **self._planning_limits())
+            pump_runs=self.pump_runs, **self._planning_limits())
 
     async def async_stop(self):
         self.closed = True
+        if self.runs_task is not None and not self.runs_task.done():
+            self.runs_task.cancel()
+            try:
+                await self.runs_task
+            except asyncio.CancelledError:
+                pass
         if self.import_task is not None and not self.import_task.done():
             self.import_task.cancel()
             try:

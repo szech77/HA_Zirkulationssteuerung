@@ -427,6 +427,39 @@ class TestNativePanel(IsolatedAsyncioTestCase):
         assert self.service_calls == []
 
 
+    async def test_pump_runs_survive_restart_via_recorder_and_track_live_without_switching(self):
+        at=datetime(2026,12,6,14,tzinfo=timezone.utc)
+        async def read(hass,pump,start,end):
+            assert pump=='switch.test_pump' and start<end
+            return [(at-timedelta(days=1),'on'),(at-timedelta(days=1)+timedelta(minutes=8),'off')]
+        self.hass.config.time_zone='Europe/Berlin'
+        self.hass.config.components.add('recorder')
+        with patch('homeassistant.util.dt.utcnow',return_value=at), patch(
+                'custom_components.warmwasser_zirkulation.app.db.recorder.read_history_day',side_effect=RuntimeError('skip')), patch(
+                'custom_components.warmwasser_zirkulation.app.db.recorder.read_pump_states',side_effect=read):
+            await async_setup_entry(self.hass,self.entry)
+            observer=self.hass.data[OBSERVERS][self.entry.entry_id]
+            await observer.runs_task
+            self.hass.states.async_set('switch.test_pump','on',timestamp=(at-timedelta(minutes=2)).timestamp())
+            await self.hass.async_block_till_done()
+            rows={row['key']:row['cells'] for row in observer.snapshot()['rows']}
+        assert [run['start'] for run in rows['sat'][30]['actual_runs']]==['15:00']
+        live=[run for cells in rows.values() for cell in cells for run in cell['actual_runs'] if run['running']]
+        assert len(live)==1 and live[0]['today']
+        assert self.service_calls==[]
+
+    async def test_unavailable_pump_history_keeps_live_tracking(self):
+        self.hass.config.components.add('recorder')
+        with patch('custom_components.warmwasser_zirkulation.app.db.recorder.read_history_day',side_effect=RuntimeError('skip')), patch(
+                'custom_components.warmwasser_zirkulation.app.db.recorder.read_pump_states',side_effect=RuntimeError('synthetic private response')):
+            await async_setup_entry(self.hass,self.entry)
+            observer=self.hass.data[OBSERVERS][self.entry.entry_id]
+            await observer.runs_task
+        self.hass.states.async_set('switch.test_pump','on')
+        await self.hass.async_block_till_done()
+        assert len(observer.pump_runs)==1 and observer.pump_runs[0][1] is None
+        assert self.service_calls==[]
+
     async def test_platform_setup_failure_and_cancellation_are_rolled_back(self):
         for error in (RuntimeError('synthetic setup failure'), asyncio.CancelledError()):
             self.hass.config_entries.async_forward_entry_setups.side_effect = error

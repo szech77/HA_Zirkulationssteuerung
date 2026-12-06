@@ -28,3 +28,23 @@ async def read_history_day(hass, flow_entity, pump_entity, start, end, zone, thr
         return replay_history(temperatures,pump_states,start,end,zone,threshold,last_event)
 
     return await instance.async_add_executor_job(read_and_replay)
+
+
+async def read_pump_states(hass, pump_entity, start, end):
+    """Read pump state changes only; attributes and temperatures are not needed."""
+    from homeassistant.components.recorder import get_instance
+    from homeassistant.components.recorder.history import get_significant_states
+    instance = get_instance(hass)
+    if not await instance.async_db_ready:
+        raise RuntimeError('Recorder is unavailable')
+
+    def read():
+        records = get_significant_states(hass,start,end,entity_ids=[pump_entity],
+            include_start_time_state=True,significant_changes_only=False,
+            minimal_response=False,no_attributes=True)
+        pumps = records.get(pump_entity,[])
+        if len(pumps) > MAX_STATES_PER_DAY:
+            raise ValueError('Pump history is too large')
+        return [(state.last_changed,state.state) for state in pumps]
+
+    return await instance.async_add_executor_job(read)

@@ -111,5 +111,34 @@ describe('usage heatmap', () => {
     await wrapper.setProps({data:heatmap()})
     expect(wrapper.get('.cell-detail').text()).not.toContain('Freigabe')
   })
-
+  it('marks circulations of today and the previous six days in distinct colors', async () => {
+    const data=heatmap()
+    data.rows[6].cells[16].actual_runs=[{date:'2026-12-06',start:'08:15',end:'08:23',offset:50,today:true,running:false}]
+    data.rows[6].cells[29].actual_runs=[{date:'2026-12-06',start:'14:50',end:null,offset:66.67,today:true,running:true}]
+    data.rows[2].cells[13].actual_runs=[{date:'2026-12-02',start:'06:45',end:'06:53',offset:50,today:false,running:false}]
+    const wrapper=mount(UsageHeatmap,{props:{data}})
+    expect(wrapper.findAll('.actual-run.today')).toHaveLength(2)
+    expect(wrapper.findAll('.actual-run.past')).toHaveLength(1)
+    expect(wrapper.findAll('.actual-run.running')).toHaveLength(1)
+    expect(wrapper.text()).toContain('Zirkulation heute')
+    expect(wrapper.text()).toContain('Zirkulation letzte 6 Tage')
+    const rows=wrapper.findAll('tbody tr')
+    expect(rows[6].findAll('button')[16].attributes('aria-label')).toContain('Zirkulation heute 08:15–08:23')
+    expect(rows[6].findAll('button')[29].attributes('aria-label')).toContain('Zirkulation heute seit 14:50 · läuft')
+    await rows[2].findAll('button')[13].trigger('click')
+    expect(wrapper.get('.cell-detail').text()).toContain('Zirkulation 02.12. 06:45–06:53')
+  })
+  it('hides circulations independently and shows none without data', async () => {
+    const empty=mount(UsageHeatmap,{props:{data:heatmap()}})
+    expect(empty.find('.actual-run').exists()).toBe(false)
+    const data=heatmap(); data.planning={mode:'active',vacation_active:false,horizon_days:7,next_start:null}
+    data.rows[0].cells[12].planned_runs=[{start:'06:05',end:'06:07',offset:16.67,width:6.67}]
+    data.rows[0].cells[12].actual_runs=[{date:'2026-11-30',start:'06:10',end:'06:18',offset:33.3,today:false,running:false}]
+    const wrapper=mount(UsageHeatmap,{props:{data}})
+    const toggle=wrapper.findAll('input[type=checkbox]')[2]
+    expect(toggle.element.parentElement?.textContent).toBe('Zirkulationen')
+    await toggle.setValue(false)
+    expect(wrapper.find('.actual-run').exists()).toBe(false)
+    expect(wrapper.find('.planned-run').exists()).toBe(true)
+  })
 })

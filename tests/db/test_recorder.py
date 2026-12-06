@@ -43,3 +43,41 @@ async def test_recorder_not_ready_does_not_issue_a_query():
         with pytest.raises(RuntimeError):
             await read_history_day(object(),'sensor.test_supply','switch.test_pump',None,None,None,.12,None)
     instance.async_add_executor_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pump_runs_read_only_pump_states_without_attributes():
+    from custom_components.warmwasser_zirkulation.app.db.recorder import read_pump_states
+    at=datetime(2026,1,5,7,tzinfo=timezone.utc)
+    ready=asyncio.get_running_loop().create_future(); ready.set_result(True)
+    async def executor(target,*args): return await asyncio.to_thread(target,*args)
+    instance=SimpleNamespace(async_db_ready=ready,async_add_executor_job=AsyncMock(side_effect=executor))
+    pumps=[State('switch.test_pump',value,last_updated=at+timedelta(minutes=n),last_changed=at+timedelta(minutes=n))
+           for n,value in ((0,'on'),(8,'off'))]
+    def read(*args,**kwargs):
+        assert kwargs['entity_ids']==['switch.test_pump'] and kwargs['no_attributes']
+        assert kwargs['include_start_time_state'] and not kwargs['significant_changes_only']
+        return {'switch.test_pump':pumps}
+    with patch('homeassistant.components.recorder.get_instance',return_value=instance), patch(
+            'homeassistant.components.recorder.history.get_significant_states',side_effect=read):
+        result=await read_pump_states(object(),'switch.test_pump',at,at+timedelta(hours=1))
+    assert result==[(at,'on'),(at+timedelta(minutes=8),'off')]
+
+
+@pytest.mark.asyncio
+async def test_pump_runs_refuse_unready_recorder_and_oversized_history():
+    from custom_components.warmwasser_zirkulation.app.db import recorder
+    ready=asyncio.get_running_loop().create_future(); ready.set_result(False)
+    instance=SimpleNamespace(async_db_ready=ready,async_add_executor_job=AsyncMock())
+    with patch('homeassistant.components.recorder.get_instance',return_value=instance):
+        with pytest.raises(RuntimeError):
+            await recorder.read_pump_states(object(),'switch.test_pump',None,None)
+    instance.async_add_executor_job.assert_not_awaited()
+    ready=asyncio.get_running_loop().create_future(); ready.set_result(True)
+    async def executor(target,*args): return target(*args)
+    instance=SimpleNamespace(async_db_ready=ready,async_add_executor_job=AsyncMock(side_effect=executor))
+    with patch('homeassistant.components.recorder.get_instance',return_value=instance), patch.object(
+            recorder,'MAX_STATES_PER_DAY',1), patch('homeassistant.components.recorder.history.get_significant_states',
+            return_value={'switch.test_pump':[State('switch.test_pump','on'),State('switch.test_pump','off')]}):
+        with pytest.raises(ValueError):
+            await recorder.read_pump_states(object(),'switch.test_pump',None,None)

@@ -115,3 +115,15 @@
   .brand-wordmark strong { font-size: 18px; }
   .brand-wordmark > span { font-size: 9px; }
 }
+
+/* Observed pump runs: today and the previous six days, distinct from the orange plan. */
+.heatmap { --run-today: #f472b6; --run-past: #a78bfa; }
+.heatmap .actual-run { position: absolute; top: 50%; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 1.5px var(--surface); z-index: 3; }
+.heatmap .actual-run.today { background: var(--run-today); }
+.heatmap .actual-run.past { background: var(--run-past); }
+.heatmap .actual-run.running { animation: run-pulse 1.6s ease-in-out infinite; }
+.heatmap .legend .legend-run { width: 9px !important; height: 9px !important; border-radius: 50% !important; }
+.heatmap .legend .legend-run.today { background: var(--run-today); }
+.heatmap .legend .legend-run.past { background: var(--run-past); }
+@keyframes run-pulse { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--run-today) 35%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .heatmap .actual-run.running { animation: none; } }
