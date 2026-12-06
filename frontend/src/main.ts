@@ -8,6 +8,18 @@ import './assets/styles/theme.css'
 import './assets/styles/panel.css'
 import './assets/styles/identity.css'
 
+const STYLESHEET_PATH = '/warmwasser-zirkulation-static/panel.css'
+
+// HA versions panel.js (?v=<asset hash>); reuse it so browsers never pair new JS with cached CSS.
+export function stylesheetUrl(moduleUrl: string): string {
+  try {
+    const version = new URL(moduleUrl, 'http://localhost').searchParams.get('v')
+    return version && /^[0-9a-f]{1,64}$/i.test(version) ? `${STYLESHEET_PATH}?v=${version}` : STYLESHEET_PATH
+  } catch {
+    return STYLESHEET_PATH
+  }
+}
+
 // The custom-element bridge only mounts Vue and forwards the HA connection.
 export class WarmwasserPanel extends HTMLElement {
   private app: VueApp | null = null
@@ -23,7 +35,7 @@ export class WarmwasserPanel extends HTMLElement {
     root.replaceChildren()
     const stylesheet = document.createElement('link')
     stylesheet.rel = 'stylesheet'
-    stylesheet.href = '/warmwasser-zirkulation-static/panel.css'
+    stylesheet.href = stylesheetUrl(import.meta.url)
     const target = document.createElement('div')
     target.className = 'panel-root'
     root.append(stylesheet, target)
