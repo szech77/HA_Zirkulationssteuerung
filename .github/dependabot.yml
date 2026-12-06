@@ -16,6 +16,10 @@ updates:
       time: "08:00"
       timezone: "Europe/Berlin"
     open-pull-requests-limit: 5
+    # holidays must match the exact pin of the HA Workday integration in the
+    # tested HA release; bump it together with homeassistant, not on its own.
+    ignore:
+      - dependency-name: "holidays"
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
