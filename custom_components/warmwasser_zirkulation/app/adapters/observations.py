@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 from ..core.calendar import holiday_dates
 from ..core.config import entry_configuration
 from ..core.const import DOMAIN
-from ..models.detection import PumpState, Sample
+from ..models.detection import LearningModel, PumpState, Sample
 from ..utils.temperature import temperature_value
 from ..services.usage import UsageHistory
 from ..services.pump_runs import merge_runs, recorder_window, runs_from_states, track_state
@@ -60,6 +60,8 @@ class ObservationMonitor:
         self.import_info = {'state':'idle','days':0,'events':0,'assumed_pump_off':False,'until':None,'last_event':None}
         self.next_prediction = None
         self.prediction_key = None
+        self.resetting = False
+        self.history_import_suppressed = False
 
     async def async_start(self):
         data = await self.store.async_load()
@@ -71,9 +73,9 @@ class ObservationMonitor:
         if migrated!=data:
             await self.store.async_save(migrated)
         data=migrated
-        source = [self.configuration.get('flow_sensor'),self.configuration.get('pump_entity'),self.hass.config.time_zone]
-        if data.get('history_entities',source) != source:
-            data = {}
+        # Configuration changes do not imply a new installation. Only an explicit
+        # user reset may discard learned observations, even when entities change.
+        self.history_import_suppressed = data.get('history_import_suppressed', False)
         self.history = UsageHistory(data.get('days', {}))
         saved_import = data.get('history_import',{})
         if saved_import:
@@ -149,7 +151,7 @@ class ObservationMonitor:
             self.refresh()
 
     async def _control_tick(self, now):
-        if self.closed or self.control_pending:
+        if self.closed or self.resetting or self.control_pending:
             return
         zone = dt_util.get_time_zone(self.hass.config.time_zone) or timezone.utc
         local_now = now.astimezone(zone)
@@ -181,7 +183,7 @@ class ObservationMonitor:
 
     @callback
     def refresh(self):
-        if self.closed:
+        if self.closed or self.resetting:
             return
         now = dt_util.utcnow()
         state = self.hass.states.get(self.configuration.get('flow_sensor', ''))
@@ -238,10 +240,55 @@ class ObservationMonitor:
     def _data(self):
         return {'schema_version':SCHEMA_VERSION,'days': deepcopy(self.history.days), 'history_import':dict(self.import_info),
                 'history_entities':[self.configuration.get('flow_sensor'),self.configuration.get('pump_entity'),self.hass.config.time_zone], 'last_event': self.last_event.isoformat() if self.last_event else None,
-                'learning_samples': list(self.coordinator.model.samples), 'threshold': self.coordinator.model.threshold}
+                'learning_samples': list(self.coordinator.model.samples), 'threshold': self.coordinator.model.threshold,
+                'history_import_suppressed': self.history_import_suppressed}
+
+    async def _cancel_import(self):
+        if self.import_task is not None and not self.import_task.done():
+            self.import_task.cancel()
+            try:
+                await self.import_task
+            except asyncio.CancelledError:
+                pass
+
+    async def async_reset_learning(self):
+        """Durably clear learning without changing control settings or hardware."""
+        if self.closed or self.resetting:
+            raise ValueError('learning_reset_unavailable')
+        self.resetting = True
+        try:
+            await self._cancel_import()
+            async with self.coordinator.lock:
+                if self.closed:
+                    raise ValueError('learning_reset_unavailable')
+                model = LearningModel()
+                info = {'state':'idle','days':0,'events':0,'assumed_pump_off':False,'until':None,'last_event':None}
+                candidate = {**self._data(), 'days':{}, 'history_import':info,
+                             'last_event':None, 'learning_samples':[], 'threshold':model.threshold,
+                             'history_import_suppressed':True}
+                # async_save also cancels delayed observation writes. Keep the
+                # current model/history intact if durable persistence fails.
+                await self.store.async_save_confirmed(candidate)
+                self.history = UsageHistory()
+                self.coordinator.model.samples = []
+                self.coordinator.model.threshold = model.threshold
+                self.import_info = info
+                self.history_import_suppressed = True
+                self.last_event = None
+                self.previous = None
+                self.control_samples = []
+                self.valid_after = dt_util.utcnow()
+                self.next_prediction = None
+                self.prediction_key = None
+            _LOGGER.info('Circulation learning reset', extra={'reason':'learning_reset'})
+        finally:
+            if self.import_info['state'] == 'loading':
+                self.import_info['state'] = 'error'
+            self.resetting = False
 
     def request_history(self, *, force=False):
-        if self.closed or self.import_task is not None and not self.import_task.done():
+        if (self.closed or self.resetting or (self.history_import_suppressed and not force)
+                or self.import_task is not None and not self.import_task.done()):
             return False
         if 'recorder' not in self.hass.config.components:
             self.import_info['state'] = 'unavailable'
@@ -251,6 +298,7 @@ class ObservationMonitor:
         if not force and self.history.sufficient(today,self.holidays,bool(self.configuration.get('country'))):
             return False
         self.import_info['state'] = 'loading'
+        self.history_import_suppressed = False
         self.import_task = self.hass.async_create_background_task(self._import_history(force),
             'warmwater_recorder_history', eager_start=False)
         return True
@@ -328,12 +376,7 @@ class ObservationMonitor:
                 await self.runs_task
             except asyncio.CancelledError:
                 pass
-        if self.import_task is not None and not self.import_task.done():
-            self.import_task.cancel()
-            try:
-                await self.import_task
-            except asyncio.CancelledError:
-                pass
+        await self._cancel_import()
         for unsubscribe in self.unsubscribers:
             unsubscribe()
         self.unsubscribers.clear()

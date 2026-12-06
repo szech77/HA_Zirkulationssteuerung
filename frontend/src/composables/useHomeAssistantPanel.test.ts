@@ -8,6 +8,17 @@ afterEach(()=>{for(const panel of active) panel.disconnect();active.length=0;vi.
 function panel(){const value=useHomeAssistantPanel();active.push(value);return value}
 
 describe('HA connection composable', () => {
+  it('sends an explicitly confirmed learning reset and refreshes the visible learning data', async () => {
+    const connection=panel(), learned=entry(), cleared=entry()
+    learned.sample_size=12; learned.threshold=.2
+    const callWS=vi.fn().mockResolvedValueOnce({entries:[learned]}).mockResolvedValueOnce({reset:true}).mockResolvedValueOnce({entries:[cleared]})
+    connection.setHass({callWS});connection.connect();await flushPromises()
+    expect(connection.state.entries[0].sample_size).toBe(12)
+    await connection.resetLearning(learned.entry_id)
+    expect(callWS).toHaveBeenNthCalledWith(2,{type:'warmwasser_zirkulation/reset_learning',entry_id:learned.entry_id,confirm:true})
+    expect(connection.state.entries[0].sample_size).toBe(0)
+    expect(connection.state.entries[0].threshold).toBe(.12)
+  })
   it('waits for the authenticated HA connection and stops polling on disconnect', async () => {
     vi.useFakeTimers()
     const connection=panel();connection.connect()

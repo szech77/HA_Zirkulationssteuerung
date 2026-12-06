@@ -6,8 +6,8 @@ import { useMediaQuery } from './composables/useMediaQuery'
 import UiIcon from './components/UiIcon.vue'
 import lightLogo from './assets/images/icon.svg'
 import darkLogo from './assets/images/dark_icon.svg'
-import type { DashboardState, SaveSettings, ImportHistory } from './types'
-const props = defineProps<{ state: DashboardState; saveSettings?: SaveSettings; importHistory?: ImportHistory }>()
+import type { DashboardState, SaveSettings, ImportHistory, ResetLearning } from './types'
+const props = defineProps<{ state: DashboardState; saveSettings?: SaveSettings; importHistory?: ImportHistory; resetLearning?: ResetLearning }>()
 defineEmits<{ refresh: [] }>()
 const mobile = useMediaQuery('(max-width: 640px)')
 const bottomNavigation = ref<HTMLElement | null>(null)
@@ -26,7 +26,7 @@ const dark = computed(() => themeOverride.value ?? Boolean(props.state.darkMode)
     </div></header>
     <div class="panel-viewport">
       <RouterView v-slot="{ Component }">
-        <KeepAlive><component :is="Component" :state="state" :save-settings="saveSettings" :import-history="importHistory" @refresh="$emit('refresh')" /></KeepAlive>
+        <KeepAlive><component :is="Component" :state="state" :save-settings="saveSettings" :import-history="importHistory" :reset-learning="resetLearning" @refresh="$emit('refresh')" /></KeepAlive>
       </RouterView>
       <footer class="page-footer"><span><i class="status-dot"></i><template v-if="state.error">Verbindung unterbrochen</template><template v-else-if="state.updatedAt">Aktualisiert {{ new Date(state.updatedAt).toLocaleTimeString('de-DE') }} · alle 15 Sekunden</template><template v-else>Verbindung mit Home Assistant</template></span><span>Warmwasser-Zirkulation</span></footer>
     </div>

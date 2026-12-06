@@ -1,6 +1,7 @@
 export interface TimeWindow { start: string; end: string }
 export interface ControlSettings { mode: 'monitoring' | 'active'; schedule: Record<string, TimeWindow[]>; vacation_active: boolean; vacation_windows: TimeWindow[]; runtime_seconds?: number; max_starts?: number }
 export type ImportHistory = (entryId: string) => Promise<void>
+export type ResetLearning = (entryId: string) => Promise<void>
 export interface HistoryImport {state:'idle'|'loading'|'complete'|'unavailable'|'error'; days:number; events:number; assumed_pump_off:boolean; until:string|null}
 export type SaveSettings = (entryId: string, settings: ControlSettings, revision: number) => Promise<void>
 export interface Reading { entity_id: string; name: string; value: number | null; unit: string | null; stale: boolean; updated_at: string | null }

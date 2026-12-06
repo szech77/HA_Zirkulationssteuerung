@@ -13,6 +13,23 @@ beforeAll(() => {
 afterAll(() => restoreDialog())
 afterEach(()=>{ document.body.replaceChildren(); vi.useRealTimers() })
 describe('HA custom panel bridge', () => {
+  it('connects the confirmed settings reset to HA and displays the refreshed learning state', async () => {
+    const learned=entry(), cleared=entry(); learned.sample_size=12
+    const callWS=vi.fn().mockResolvedValueOnce({entries:[learned]}).mockResolvedValueOnce({reset:true}).mockResolvedValueOnce({entries:[cleared]})
+    const panel=document.createElement('warmwasser-panel') as WarmwasserPanel
+    panel.hass={callWS};document.body.append(panel);await flushPromises()
+    const root=panel.shadowRoot!
+    root.querySelector<HTMLAnchorElement>('a[href="/settings"]')!.click();await flushPromises()
+    Array.from(root.querySelectorAll<HTMLButtonElement>('.settings-nav button')).find(button=>button.textContent?.trim()==='Lerndaten')!.click();await flushPromises()
+    root.querySelector<HTMLButtonElement>('.learning-data-settings > button')!.click();await flushPromises()
+    expect(callWS).toHaveBeenCalledTimes(1)
+    root.querySelector<HTMLButtonElement>('.learning-data-settings .primary-button')!.click();await flushPromises()
+    expect(callWS).toHaveBeenNthCalledWith(2,{type:'warmwasser_zirkulation/reset_learning',entry_id:learned.entry_id,confirm:true})
+    expect(root.textContent).toContain('Lerndaten zurückgesetzt')
+    expect(root.querySelector('[aria-label="Zurücksetzen bestätigen"]')).toBeNull()
+    root.querySelector<HTMLAnchorElement>('nav a[href="/"]')!.click();await flushPromises()
+    expect(root.textContent).toContain('Noch keine ausreichenden Beobachtungen')
+  })
   it('opens the native HA sidebar through an edge swipe and removes its listener on unload', async () => {
     const panel=document.createElement('warmwasser-panel') as WarmwasserPanel
     panel.hass={callWS:vi.fn().mockResolvedValue({entries:[entry()]})}

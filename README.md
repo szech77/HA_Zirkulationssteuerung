@@ -48,6 +48,9 @@ Kurzablauf:
    Die letzten 28 abgeschlossenen Tage werden bei unzureichender Lernbasis automatisch
    aus dem HA-Recorder gelesen, soweit dort Messungen vorhanden sind.
 4. Messintervall, Lücken, Pumpenartefakte und Stichprobengröße im Dashboard prüfen.
+   Nach einer längeren Recorder-Aufbewahrung lässt sich über **Lernbasis ansehen →
+   HA-Historie erneut einlesen** der verfügbare Zeitraum erneut auswerten. Bereits
+   gelöschte Recorder-Messungen entstehen durch eine längere Aufbewahrung nicht neu.
 5. Im Dashboard **Einstellungen → Freigabezeiten** öffnen: Freigabezeiten für Montag bis Samstag
    und die gemeinsame Gruppe **Sonn-/Feiertage** als Listen mit mehreren Abschnitten anlegen (z. B. 06:00–08:00
    und 18:00–21:00). Leere Tage sind gesperrt. Erst danach **Automatische Steuerung**
@@ -56,6 +59,20 @@ Kurzablauf:
 
 Die produktive Installation/Aktivierung ist ausdrücklich nicht Teil dieses Projekts.
 Konfiguration, Pumpenverhalten und reale Zeitabstände müssen an der Anlage verifiziert werden.
+
+Konfigurationsänderungen, auch an Sensoren, Pumpenaktor oder Zeitzone, erhalten die
+Lerndaten. Unter **Einstellungen → Lerndaten → Lerndaten zurücksetzen** lassen sich
+für das ausgewählte System nach ausdrücklicher Bestätigung Tagesprofile/Heatmap,
+Lernproben, gelernte Schwelle und Importfortschritt löschen. Ein laufender Import
+wird dabei abgebrochen. Freigabezeiten, Betriebsart, Tageszähler und die Daten im
+HA-Recorder bleiben erhalten; der Reset selbst sendet keine Pumpenbefehle.
+Live-Lernen beginnt neu. Auch nach einem Neustart wird alte Historie erst wieder
+über **HA-Historie erneut einlesen** importiert. Bei aktiver Steuerung sind
+Bedarfsstarts weiterhin möglich, Musterstarts benötigen wieder genug Lerndaten.
+
+Die Reset-Ansicht lässt sich nach dem Frontend-Build mit `cd frontend` und
+`npm run test:learning` in einem isolierten lokalen Chrome/Chromium prüfen
+(synthetische Daten, Desktop/Smartphone, helle/dunkle Ansicht und Fehlerfälle).
 
 ## Tests
 
