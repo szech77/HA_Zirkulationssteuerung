@@ -5,6 +5,7 @@ from statistics import median
 
 from ..schemas.control import SCHEDULE_DAYS
 from .planning import day_group, permitted_until
+from .pump_runs import run_overlay
 from ..models.planning import LearnedStart
 
 ROWS = SCHEDULE_DAYS
@@ -163,14 +164,14 @@ class UsageHistory:
         return next(iter(self.planned_starts(now,settings,runtime_seconds,holidays,calendar_enabled,
                                             exclude_identity,**limits)),None)
 
-    def planning_snapshot(self, now, settings, runtime_seconds, holidays=(), calendar_enabled=False, **limits):
+    def planning_snapshot(self, now, settings, runtime_seconds, holidays=(), calendar_enabled=False, *, pump_runs=(), **limits):
         """Read-only overlay for the same seven groups; monitoring still has a full plan."""
         data=self.heatmap(now.date(),holidays,calendar_enabled)
         rows={row['key']:row['cells'] for row in data['rows']}
         for key,cells in rows.items():
             windows=settings['vacation_windows'] if settings['vacation_active'] else settings['schedule'][key]
             for slot,cell in enumerate(cells):
-                cell['allowed_windows']=[]; cell['planned_runs']=[]
+                cell['allowed_windows']=[]; cell['planned_runs']=[]; cell['actual_runs']=[]
                 for window in windows:
                     def minute(value):
                         hour,minutes=map(int,value.split(':')); return hour*60+minutes
@@ -179,6 +180,8 @@ class UsageHistory:
                         cell['allowed_windows'].append({'start':f'{start//60:02d}:{start%60:02d}',
                             'end':f'{end//60:02d}:{end%60:02d}',
                             'offset':(start-slot*30)/30*100,'width':(end-start)/30*100})
+        for run in run_overlay(pump_runs,now,holidays,calendar_enabled):
+            rows[run.pop('row')][run.pop('slot')]['actual_runs'].append(run)
         plans=self.planned_starts(now,settings,runtime_seconds,holidays,calendar_enabled,**limits)
         for plan in plans:
             # Split real elapsed time into local minute segments, including DST jumps.

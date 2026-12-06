@@ -1,6 +1,6 @@
 import { beforeAll, afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
-import { WarmwasserPanel } from './main'
+import { WarmwasserPanel, stylesheetUrl } from './main'
 import { entry } from './test/fixtures'
 let restoreDialog: () => void
 beforeAll(() => {
@@ -147,5 +147,11 @@ describe('HA custom panel bridge', () => {
     expect(callWS).toHaveBeenNthCalledWith(2,{type:'warmwasser_zirkulation/import_history',entry_id:initial.entry_id})
     expect(panel.shadowRoot!.textContent).toContain('HA-Historie wird eingelesen')
   })
-
+  it('loads the stylesheet with the same asset version as panel.js', () => {
+    expect(stylesheetUrl('http://ha.local:8123/warmwasser-zirkulation-static/panel.js?v=18eec6eead1b6ec4'))
+      .toBe('/warmwasser-zirkulation-static/panel.css?v=18eec6eead1b6ec4')
+    expect(stylesheetUrl('/warmwasser-zirkulation-static/panel.js?v=abc123')).toBe('/warmwasser-zirkulation-static/panel.css?v=abc123')
+    expect(stylesheetUrl('file:///src/main.ts')).toBe('/warmwasser-zirkulation-static/panel.css')
+    expect(stylesheetUrl('/panel.js?v=%22%3E%3Cscript%3E')).toBe('/warmwasser-zirkulation-static/panel.css')
+  })
 })

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, nextTick } from 'vue'
-import type { HeatCell, Heatmap } from '../types'
+import type { HeatCell, Heatmap, PumpRun } from '../types'
 const props = defineProps<{ data: Heatmap }>()
-const showAllowed = ref(true), showPlanned = ref(true)
+const showAllowed = ref(true), showPlanned = ref(true), showActual = ref(true)
 const focused = ref({ row: 0, slot: 0 })
 const selected = ref<{row:string;slot:number}|null>(null)
 const selectedText=computed(()=>{
@@ -18,8 +18,13 @@ function describe(row: string, slot: number, cell: HeatCell) {
   const observation=cell.ratio === null ? `${prefix}: Keine ausreichend beobachteten Tage. ${cell.partial_days} Tage mit Teilmessungen.` : `${prefix}: ${cell.event_days} von ${cell.observed_days} beobachteten Tagen mit Zapfvorgang (${percent.format(cell.ratio)}).${cell.sufficient ? '' : ' Vorläufig: noch zu wenige Beobachtungstage.'}`
   const allowed=(cell.allowed_windows ?? []).map(window=>`Freigabe ${window.start}–${window.end}`).join('; ')
   const planned=(cell.planned_runs ?? []).map(run=>`Geplantes Vorwärmen ${run.date} ${run.start}–${run.end}`).join('; ')
-  return [observation,allowed,planned].filter(Boolean).join(' ')
+  const actual=(cell.actual_runs ?? []).map(runText).join('; ')
+  return [observation,allowed,planned,actual].filter(Boolean).join(' ')
 
+}
+function runText(run: PumpRun) {
+  const day = run.today ? 'heute' : new Date(`${run.date}T12:00:00`).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })
+  return run.running ? `Zirkulation ${day} seit ${run.start} · läuft` : `Zirkulation ${day} ${run.start}–${run.end}`
 }
 function navigate(event: KeyboardEvent, row: number, slot: number) {
   let nextRow = row, nextSlot = slot
@@ -44,7 +49,7 @@ function navigate(event: KeyboardEvent, row: number, slot: number) {
     <p class="subtle">Die Farbsättigung zeigt stufenlos den Anteil beobachteter Tage mit erkanntem Zapfvorgang je halber Stunde.</p>
     <p v-if="data.planning" class="planning-note">{{ data.planning.mode === 'monitoring' ? 'Planungsvorschau im Monitoring · automatische Schaltbefehle sind ausgeschaltet.' : 'Planung der nächsten ' + data.planning.horizon_days + ' Tage · Ausführung bei gültigen Live-Werten und freigegebener Steuerung.' }}<template v-if="data.planning.vacation_active"> Das Urlaubsprofil bestimmt die dargestellten Freigaben.</template></p>
     <p v-if="!data.observed_dates" class="empty-heatmap">Noch keine ausreichenden Beobachtungen vorhanden. Vorhandene HA-Historie wird zum Lernstart eingelesen. Vorhandene Lücken werden nicht als „kein Verbrauch“ gewertet.</p>
-    <div class="heatmap-controls"><span class="view-label">ENTNAHMEN PRO HALBER STUNDE</span><div class="overlay-toggles"><label><input v-model="showAllowed" type="checkbox">Freigaben</label><label><input v-model="showPlanned" type="checkbox">Vorwärmen</label></div></div>
+    <div class="heatmap-controls"><span class="view-label">ENTNAHMEN PRO HALBER STUNDE</span><div class="overlay-toggles"><label><input v-model="showAllowed" type="checkbox">Freigaben</label><label><input v-model="showPlanned" type="checkbox">Vorwärmen</label><label><input v-model="showActual" type="checkbox">Zirkulationen</label></div></div>
     <div class="heatmap-scroll">
       <table><caption class="visually-hidden">Zapfvorgänge nach Wochentag und halber Stunde</caption>
         <thead><tr><th scope="col">Tag</th><th v-for="slot in 48" :key="slot" scope="col"><span v-if="(slot - 1) % 6 === 0">{{ time(slot - 1) }}</span><span v-else class="visually-hidden">{{ time(slot - 1) }}</span></th></tr></thead>
@@ -58,6 +63,7 @@ function navigate(event: KeyboardEvent, row: number, slot: number) {
             @click="selected = {row:row.key,slot}">
             <span v-for="(window,index) in showAllowed ? cell.allowed_windows ?? [] : []" :key="`allowed-${index}`" class="allowed-window" aria-hidden="true" :style="{left:window.offset+'%',width:window.width+'%'}"></span>
             <span v-for="(run,index) in showPlanned ? cell.planned_runs ?? [] : []" :key="`planned-${index}`" class="planned-run" aria-hidden="true" :style="{left:run.offset+'%',width:run.width+'%'}"></span>
+            <span v-for="(run,index) in showActual ? cell.actual_runs ?? [] : []" :key="`actual-${index}`" class="actual-run" :class="{ today: run.today, past: !run.today, running: run.running }" aria-hidden="true" :style="{left:`clamp(4px, ${run.offset}%, calc(100% - 4px))`}"></span>
             </button></td>
         </tr></tbody>
       </table>
@@ -66,6 +72,7 @@ function navigate(event: KeyboardEvent, row: number, slot: number) {
       <span class="usage-scale" role="img" aria-label="Entnahmequote: stufenlos von 0 bis 100 Prozent"><span>0 %</span><i class="usage-gradient" aria-hidden="true"></i><span>100 %</span></span>
       <span><i class="no-data" aria-hidden="true"></i>Keine Messbasis</span><span><i class="legend-provisional provisional" aria-hidden="true"></i>Vorläufig</span>
       <template v-if="data.planning"><span><i class="legend-allowed" aria-hidden="true"></i>Freigabezeit</span><span><i class="legend-planned" aria-hidden="true"></i>Geplantes Vorwärmen</span></template>
+      <span><i class="legend-run today" aria-hidden="true"></i>Zirkulation heute</span><span><i class="legend-run past" aria-hidden="true"></i>Zirkulation letzte 6 Tage</span>
     </div>
     <p class="cell-detail" aria-live="polite">{{ selectedText }}</p>
     <details class="heatmap-help"><summary>Wie wird die Heatmap berechnet?</summary><p class="subtle">Ein Tag zählt pro Zelle ab {{ data.minimum_coverage_minutes }} Minuten gültiger Messungen bei ausgeschalteter Pumpe. Ab {{ data.minimum_observed_days }} Tagen gilt die Messbasis als ausreichend. Sonntage und konfigurierte Feiertage werden gemeinsam gezählt; jeder Kalendertag zählt einmal.</p></details>
