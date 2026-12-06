@@ -1,6 +1,7 @@
 """Build dashboard data from real HA states and coordinator values."""
 from datetime import datetime, timezone
 from math import isfinite
+from zoneinfo import ZoneInfo
 
 from ..core.config import entry_configuration
 from ..core.const import DOMAIN, MAX_RUNTIME_SECONDS, MAX_DAILY_STARTS
@@ -25,12 +26,27 @@ def sensor_status(hass, entity_id, now):
             'updated_at': at.isoformat() if at is not None else None}
 
 
+def starts_today(hass, coordinator, now):
+    """Return today's counted starts; a count persisted for another local day is spent."""
+    name = getattr(getattr(hass, 'config', None), 'time_zone', None)
+    try:
+        zone = ZoneInfo(name) if name else timezone.utc
+    except (ValueError, KeyError):
+        zone = timezone.utc
+    today = now.astimezone(zone).date().isoformat()
+    return coordinator.runtime.daily_starts if coordinator.runtime.starts_date == today else 0
+
+
 def entry_status(hass, entry, coordinator, observer=None, now=None, *, include_heatmap=True):
     now = now or datetime.now(timezone.utc)
     configuration = entry_configuration(entry)
     pump = hass.states.get(coordinator.pump_entity)
     flow = sensor_status(hass, configuration.get('flow_sensor'), now)
     reason = coordinator.runtime.last_reason
+    used = starts_today(hass, coordinator, now)
+    if reason == 'daily_limit_reached' and used < coordinator.max_starts:
+        # The persisted reason belongs to an earlier day; the control loop re-evaluates it.
+        reason = 'waiting_for_demand'
     if observer is not None and observer.problem:
         reason = observer.problem
     elif reason != 'pump_unreachable' and (not coordinator.runtime.enabled or not coordinator.runtime.demand_automation):
@@ -58,8 +74,8 @@ def entry_status(hass, entry, coordinator, observer=None, now=None, *, include_h
             'demand_automation': coordinator.runtime.demand_automation,
             'threshold': coordinator.model.threshold, 'sample_size': len(coordinator.model.samples),
             'learning_ready': len(coordinator.model.samples) >= coordinator.model.min_samples,
-            'daily_starts': coordinator.runtime.daily_starts, 'max_starts': coordinator.max_starts,
-            'remaining_starts': max(0, coordinator.max_starts - coordinator.runtime.daily_starts),
+            'daily_starts': used, 'max_starts': coordinator.max_starts,
+            'remaining_starts': max(0, coordinator.max_starts - used),
             'runtime_seconds': coordinator.runtime_seconds,
             'runtime_max_seconds': MAX_RUNTIME_SECONDS, 'max_daily_starts': MAX_DAILY_STARTS,
             'pump_until': coordinator.runtime.pump_until.isoformat() if coordinator.runtime.pump_until else None,
