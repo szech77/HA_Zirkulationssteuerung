@@ -35,4 +35,18 @@ describe('WarmwasserDashboard', () => {
     expect(wrapper.text()).toContain('veraltet')
     expect(wrapper.text()).not.toContain('fresh_flow_value_missing')
   })
+  it('shows used starts of today and the remaining quota', () => {
+    const value=entry(); value.daily_starts=3; value.max_starts=8; value.remaining_starts=5
+    const wrapper=mount(WarmwasserDashboard,{props:{entry:value},global:{plugins:[createPanelRouter()]}})
+    expect(wrapper.get('.start-quota').text()).toContain('3von 8 genutzt')
+    expect(wrapper.get('.start-quota').text()).toContain('Noch 5 Starts verfügbar')
+  })
+  it('marks an exhausted daily start limit as a warning', () => {
+    const value=entry(); value.enabled=true; value.reason='daily_limit_reached'; value.status_level='warning'
+    value.daily_starts=8; value.max_starts=8; value.remaining_starts=0
+    const wrapper=mount(WarmwasserDashboard,{props:{entry:value},global:{plugins:[createPanelRouter()]}})
+    expect(wrapper.get('.status-label').text()).toBe('Startlimit erreicht')
+    expect(wrapper.get('.start-quota').text()).toContain('8von 8 genutzt')
+    expect(wrapper.get('.start-quota').text()).toContain('Tageslimit erreicht · ab Mitternacht wieder frei')
+  })
 })
